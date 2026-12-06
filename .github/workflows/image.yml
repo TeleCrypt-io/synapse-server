@@ -27,17 +27,9 @@ jobs:
       contents: read
     outputs:
       synapse_version: ${{ steps.version.outputs.SYNAPSE_VERSION }}
-      s3_provider_version: ${{ steps.version.outputs.S3_PROVIDER_VERSION }}
       policy_release: ${{ steps.version.outputs.POLICY_RELEASE }}
-      policy_wheel_sha256: ${{ steps.provenance.outputs.POLICY_WHEEL_SHA256 }}
-      synapse_upstream_commit: ${{ steps.provenance.outputs.SYNAPSE_UPSTREAM_COMMIT }}
-      synapse_fork_release: ${{ steps.provenance.outputs.SYNAPSE_FORK_RELEASE }}
-      synapse_fork_commit: ${{ steps.provenance.outputs.SYNAPSE_FORK_COMMIT }}
-      synapse_fork_archive_sha256: ${{ steps.provenance.outputs.SYNAPSE_FORK_ARCHIVE_SHA256 }}
-      s3_provider_upstream_commit: ${{ steps.provenance.outputs.S3_PROVIDER_UPSTREAM_COMMIT }}
-      s3_provider_fork_release: ${{ steps.provenance.outputs.S3_PROVIDER_FORK_RELEASE }}
-      s3_provider_fork_commit: ${{ steps.provenance.outputs.S3_PROVIDER_FORK_COMMIT }}
-      s3_provider_fork_archive_sha256: ${{ steps.provenance.outputs.S3_PROVIDER_FORK_ARCHIVE_SHA256 }}
+      policy_wheel_sha256: ${{ steps.version.outputs.POLICY_WHEEL_SHA256 }}
+      synapse_base_digest: ${{ steps.version.outputs.SYNAPSE_BASE_DIGEST }}
       image_tag: ${{ steps.version.outputs.IMAGE_TAG }}
       publish: ${{ steps.version.outputs.publish }}
       annotated_tag_sha: ${{ steps.release.outputs.ANNOTATED_TAG_SHA }}
@@ -63,17 +55,8 @@ jobs:
           set -euo pipefail
           test "$(bash .github/strict_git_fetch.sh local-read rev-parse HEAD)" = "$EXPECTED_SHA"
           bash -n .github/strict_git_fetch.sh
-      - name: Validate the reviewed S3-provider dependency lock
-        run: python3 .github/validate_dependencies.py s3-provider.lock
-      - id: provenance
-        name: Validate the exact fork provenance lock
-        run: python3 .github/validate_provenance.py provenance.lock versions.env >> "$GITHUB_OUTPUT"
-      - name: Run the offline staging entrypoint tests
-        run: PYTHONDONTWRITEBYTECODE=1 python3 .github/test_entrypoint.py
-      - name: Run the offline provenance-lock tests
-        run: PYTHONDONTWRITEBYTECODE=1 python3 .github/test_provenance.py
-      - name: Run the offline Controlplane release-boundary tests
-        run: PYTHONDONTWRITEBYTECODE=1 python3 .github/test_prepare_inputs.py
+      - name: Run the offline release behavior tests
+        run: PYTHONDONTWRITEBYTECODE=1 python3 .github/test_release.py
       - name: Run the offline registry image verifier tests
         run: PYTHONDONTWRITEBYTECODE=1 python3 .github/test_verify_registry_image.py
       - name: Run the offline diagnostics tests
@@ -169,84 +152,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(bash .github/strict_git_fetch.sh local-read rev-parse HEAD)" = "$EXPECTED_SHA"
-      - name: Prepare and verify exact offline image inputs
-        env:
-          S3_PROVIDER_VERSION: ${{ needs.versions.outputs.s3_provider_version }}
-          SYNAPSE_FORK_RELEASE: ${{ needs.versions.outputs.synapse_fork_release }}
-          SYNAPSE_FORK_COMMIT: ${{ needs.versions.outputs.synapse_fork_commit }}
-          SYNAPSE_FORK_ARCHIVE_SHA256: ${{ needs.versions.outputs.synapse_fork_archive_sha256 }}
-          S3_PROVIDER_FORK_RELEASE: ${{ needs.versions.outputs.s3_provider_fork_release }}
-          S3_PROVIDER_FORK_COMMIT: ${{ needs.versions.outputs.s3_provider_fork_commit }}
-          S3_PROVIDER_FORK_ARCHIVE_SHA256: ${{ needs.versions.outputs.s3_provider_fork_archive_sha256 }}
-          POLICY_RELEASE: ${{ needs.versions.outputs.policy_release }}
-          POLICY_WHEEL_SHA256: ${{ needs.versions.outputs.policy_wheel_sha256 }}
-        run: |
-          set -euo pipefail
-          timeout --signal=TERM --kill-after=5s 12m python3 .github/prepare_inputs.py \
-            --output release-inputs \
-            --s3-provider-version "$S3_PROVIDER_VERSION" \
-            --synapse-fork-release "$SYNAPSE_FORK_RELEASE" \
-            --synapse-fork-commit "$SYNAPSE_FORK_COMMIT" \
-            --synapse-fork-archive-sha256 "$SYNAPSE_FORK_ARCHIVE_SHA256" \
-            --s3-provider-fork-release "$S3_PROVIDER_FORK_RELEASE" \
-            --s3-provider-fork-commit "$S3_PROVIDER_FORK_COMMIT" \
-            --s3-provider-fork-archive-sha256 "$S3_PROVIDER_FORK_ARCHIVE_SHA256" \
-            --policy-release "$POLICY_RELEASE" \
-            --policy-wheel-sha256 "$POLICY_WHEEL_SHA256"
-          python3 .github/validate_dependencies.py s3-provider.lock release-inputs/wheelhouse
-      - id: base
-        name: Verify the current upstream Synapse tag identity
-        env:
-          BASE_REF: ghcr.io/element-hq/synapse:v${{ needs.versions.outputs.synapse_version }}
-        run: |
-          set -euo pipefail
-          manifest="$RUNNER_TEMP/synapse-base-manifest.json"
-          diagnostics="$RUNNER_TEMP/synapse-base-manifest.stderr"
-          if ! bash .github/run_command.sh \
-            "$manifest" "$diagnostics" 90 \
-            docker manifest inspect --verbose "$BASE_REF"; then
-            cat -- "$manifest" "$diagnostics" >&2
-            echo "could not inspect the current upstream tag: $BASE_REF" >&2
-            exit 1
-          fi
-          bash .github/check_diagnostics.sh "$diagnostics"
-          if ! base_digest="$(jq -er '
-            def amd64_leaf:
-              .Descriptor as $d
-              | select(
-                  ($d.mediaType == "application/vnd.oci.image.manifest.v1+json" or
-                   $d.mediaType == "application/vnd.docker.distribution.manifest.v2+json") and
-                  $d.platform.os == "linux" and $d.platform.architecture == "amd64" and
-                  ($d.digest | test("^sha256:[0-9a-f]{64}$"))
-                )
-              | .Descriptor.digest;
-            if type == "array" then
-              [ .[] | amd64_leaf ]
-              | if length == 1 then .[0] else error("upstream tag must expose one amd64 leaf") end
-            else
-              amd64_leaf
-            end
-          ' "$manifest")"; then
-            cat -- "$manifest" "$diagnostics" >&2
-            echo "upstream tag manifest response failed the exact amd64 schema: $BASE_REF" >&2
-            exit 1
-          fi
-          pull_stdout="$RUNNER_TEMP/synapse-base-pull.stdout"
-          pull_stderr="$RUNNER_TEMP/synapse-base-pull.stderr"
-          set +e
-          bash .github/run_command.sh \
-            "$pull_stdout" "$pull_stderr" 300 \
-            docker pull --platform linux/amd64 "$BASE_REF@$base_digest"
-          pull_status=$?
-          set -e
-          if [ "$pull_status" -ne 0 ]; then
-            cat -- "$pull_stdout" "$pull_stderr" >&2
-            echo "could not materialize the verified upstream base" >&2
-            exit 1
-          fi
-          bash .github/check_diagnostics.sh "$pull_stderr"
-          cat -- "$pull_stdout"
-          printf 'digest=%s\n' "$base_digest" >> "$GITHUB_OUTPUT"
+      - name: Prepare the SHA-256 verified controller wheel
+        run: python3 .github/prepare_inputs.py --output release-inputs
       - uses: docker/setup-buildx-action@v4.3.0
         timeout-minutes: 5
       - name: Build the exact final image archive once
@@ -265,41 +172,23 @@ jobs:
           tags: ${{ env.IMAGE }}:${{ needs.versions.outputs.image_tag }}
           outputs: type=docker,dest=${{ runner.temp }}/telecrypt-synapse-${{ needs.versions.outputs.image_tag }}.tar
           build-args: |
-            SYNAPSE_BASE_REF=ghcr.io/element-hq/synapse:v${{ needs.versions.outputs.synapse_version }}@${{ steps.base.outputs.digest }}
-            SYNAPSE_VERSION=${{ needs.versions.outputs.synapse_version }}
-            SYNAPSE_BASE_DIGEST=${{ steps.base.outputs.digest }}
-            SYNAPSE_FORK_RELEASE=${{ needs.versions.outputs.synapse_fork_release }}
-            SYNAPSE_FORK_COMMIT=${{ needs.versions.outputs.synapse_fork_commit }}
-            SYNAPSE_FORK_ARCHIVE_SHA256=${{ needs.versions.outputs.synapse_fork_archive_sha256 }}
-            S3_PROVIDER_VERSION=${{ needs.versions.outputs.s3_provider_version }}
-            S3_PROVIDER_FORK_RELEASE=${{ needs.versions.outputs.s3_provider_fork_release }}
-            S3_PROVIDER_FORK_COMMIT=${{ needs.versions.outputs.s3_provider_fork_commit }}
-            S3_PROVIDER_FORK_ARCHIVE_SHA256=${{ needs.versions.outputs.s3_provider_fork_archive_sha256 }}
+            SYNAPSE_BASE_REF=ghcr.io/element-hq/synapse:v${{ needs.versions.outputs.synapse_version }}@${{ needs.versions.outputs.synapse_base_digest }}
             POLICY_RELEASE=${{ needs.versions.outputs.policy_release }}
             POLICY_WHEEL_SHA256=${{ needs.versions.outputs.policy_wheel_sha256 }}
           labels: |
-            org.opencontainers.image.licenses=BUSL-1.1
+            org.opencontainers.image.licenses=(AGPL-3.0-or-later OR LicenseRef-Element-Commercial) AND BUSL-1.1
             org.opencontainers.image.source=https://github.com/TeleCrypt-io/synapse-server
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ needs.versions.outputs.image_tag }}
             org.opencontainers.image.base.name=ghcr.io/element-hq/synapse
             org.opencontainers.image.base.version=v${{ needs.versions.outputs.synapse_version }}
-            org.opencontainers.image.base.digest=${{ steps.base.outputs.digest }}
-            org.telecrypt.s3-provider.version=${{ needs.versions.outputs.s3_provider_version }}
-            org.telecrypt.s3-provider.upstream.commit=${{ needs.versions.outputs.s3_provider_upstream_commit }}
-            org.telecrypt.s3-provider.fork.release=${{ needs.versions.outputs.s3_provider_fork_release }}
-            org.telecrypt.s3-provider.fork.commit=${{ needs.versions.outputs.s3_provider_fork_commit }}
-            org.telecrypt.s3-provider.fork.archive.sha256=${{ needs.versions.outputs.s3_provider_fork_archive_sha256 }}
-            org.telecrypt.synapse.upstream.commit=${{ needs.versions.outputs.synapse_upstream_commit }}
-            org.telecrypt.synapse.fork.release=${{ needs.versions.outputs.synapse_fork_release }}
-            org.telecrypt.synapse.fork.commit=${{ needs.versions.outputs.synapse_fork_commit }}
-            org.telecrypt.synapse.fork.archive.sha256=${{ needs.versions.outputs.synapse_fork_archive_sha256 }}
+            org.opencontainers.image.base.digest=${{ needs.versions.outputs.synapse_base_digest }}
             org.telecrypt.controlplane.release=${{ needs.versions.outputs.policy_release }}
             org.telecrypt.controlplane.wheel.sha256=${{ needs.versions.outputs.policy_wheel_sha256 }}
-      - name: Prove the built image used the inspected upstream base
+      - name: Prove the built image used the pinned upstream base
         env:
           BASE_REF: ghcr.io/element-hq/synapse:v${{ needs.versions.outputs.synapse_version }}
-          BASE_DIGEST: ${{ steps.base.outputs.digest }}
+          BASE_DIGEST: ${{ needs.versions.outputs.synapse_base_digest }}
           BUILD_METADATA_JSON: ${{ steps.build.outputs.metadata }}
         run: |
           set -euo pipefail
@@ -354,36 +243,25 @@ jobs:
           test "$(stat -c '%s' "$IMAGE_ARCHIVE")" -le $((1024 * 1024 * 1024))
           "$GITHUB_WORKSPACE/.github/load_image.sh" "$IMAGE_ARCHIVE"
           check_image_value source '{{index .Config.Labels "org.opencontainers.image.source"}}' "https://github.com/TeleCrypt-io/synapse-server"
-          check_image_value license '{{index .Config.Labels "org.opencontainers.image.licenses"}}' "BUSL-1.1"
+          check_image_value license '{{index .Config.Labels "org.opencontainers.image.licenses"}}' "(AGPL-3.0-or-later OR LicenseRef-Element-Commercial) AND BUSL-1.1"
           check_image_value version '{{index .Config.Labels "org.opencontainers.image.version"}}' "$IMAGE_TAG"
           check_image_value revision '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$GITHUB_SHA"
           check_image_value base-name '{{index .Config.Labels "org.opencontainers.image.base.name"}}' "ghcr.io/element-hq/synapse"
           check_image_value base-version '{{index .Config.Labels "org.opencontainers.image.base.version"}}' "v${{ needs.versions.outputs.synapse_version }}"
-          check_image_value base-digest '{{index .Config.Labels "org.opencontainers.image.base.digest"}}' "${{ steps.base.outputs.digest }}"
+          check_image_value base-digest '{{index .Config.Labels "org.opencontainers.image.base.digest"}}' "${{ needs.versions.outputs.synapse_base_digest }}"
           check_image_value user '{{.Config.User}}' "991:991"
-          check_image_value entrypoint '{{json .Config.Entrypoint}}' '["/telecrypt-synapse-entrypoint"]'
-          check_image_value s3-version '{{index .Config.Labels "org.telecrypt.s3-provider.version"}}' "${{ needs.versions.outputs.s3_provider_version }}"
-          check_image_value s3-upstream '{{index .Config.Labels "org.telecrypt.s3-provider.upstream.commit"}}' "${{ needs.versions.outputs.s3_provider_upstream_commit }}"
-          check_image_value s3-fork-release '{{index .Config.Labels "org.telecrypt.s3-provider.fork.release"}}' "${{ needs.versions.outputs.s3_provider_fork_release }}"
-          check_image_value s3-fork-commit '{{index .Config.Labels "org.telecrypt.s3-provider.fork.commit"}}' "${{ needs.versions.outputs.s3_provider_fork_commit }}"
-          check_image_value s3-fork-archive '{{index .Config.Labels "org.telecrypt.s3-provider.fork.archive.sha256"}}' "${{ needs.versions.outputs.s3_provider_fork_archive_sha256 }}"
-          check_image_value synapse-upstream '{{index .Config.Labels "org.telecrypt.synapse.upstream.commit"}}' "${{ needs.versions.outputs.synapse_upstream_commit }}"
-          check_image_value synapse-fork-release '{{index .Config.Labels "org.telecrypt.synapse.fork.release"}}' "${{ needs.versions.outputs.synapse_fork_release }}"
-          check_image_value synapse-fork-commit '{{index .Config.Labels "org.telecrypt.synapse.fork.commit"}}' "${{ needs.versions.outputs.synapse_fork_commit }}"
-          check_image_value synapse-fork-archive '{{index .Config.Labels "org.telecrypt.synapse.fork.archive.sha256"}}' "${{ needs.versions.outputs.synapse_fork_archive_sha256 }}"
+          check_image_value entrypoint '{{json .Config.Entrypoint}}' '["/start.py"]'
           check_image_value policy-release '{{index .Config.Labels "org.telecrypt.controlplane.release"}}' "${{ needs.versions.outputs.policy_release }}"
           check_image_value policy-wheel '{{index .Config.Labels "org.telecrypt.controlplane.wheel.sha256"}}' "${{ needs.versions.outputs.policy_wheel_sha256 }}"
           ((image_contract_failures == 0))
           timeout --signal=TERM --kill-after=5s 2m docker run --rm --network none \
             -v "$GITHUB_WORKSPACE/.github/image_smoke.py:/tmp/image_smoke.py:ro" \
             --env EXPECTED_SYNAPSE_VERSION="${{ needs.versions.outputs.synapse_version }}" \
-            --env EXPECTED_S3_PROVIDER_VERSION="${{ needs.versions.outputs.s3_provider_version }}" \
-            --env EXPECTED_SYNAPSE_FORK_RELEASE="${{ needs.versions.outputs.synapse_fork_release }}" \
-            --env EXPECTED_SYNAPSE_FORK_COMMIT="${{ needs.versions.outputs.synapse_fork_commit }}" \
-            --env EXPECTED_S3_PROVIDER_FORK_RELEASE="${{ needs.versions.outputs.s3_provider_fork_release }}" \
-            --env EXPECTED_S3_PROVIDER_FORK_COMMIT="${{ needs.versions.outputs.s3_provider_fork_commit }}" \
             --env EXPECTED_POLICY_RELEASE="${{ needs.versions.outputs.policy_release }}" \
             --entrypoint python "$IMAGE:$IMAGE_TAG" /tmp/image_smoke.py
+          timeout --signal=TERM --kill-after=5s 3m docker run --rm --network none \
+            --entrypoint python "$IMAGE:$IMAGE_TAG" -m tc_controller.test_tc_controller
+          python3 .github/startup_smoke.py docker "$IMAGE:$IMAGE_TAG"
       - id: archive
         name: Create the tested image archive checksum
         if: needs.versions.outputs.publish == 'true'

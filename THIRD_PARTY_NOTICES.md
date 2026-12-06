@@ -1,28 +1,16 @@
 # Third-party notices
 
-This project packages, but does not modify, the following third-party components:
+This image packages unmodified third-party software:
 
-- [Synapse](https://github.com/element-hq/synapse), supplied by its official container image at
-  the exact version recorded in `versions.env` and licensed by Element under its own terms.
-- The provider's compatible build and base-image dependencies (including setuptools, psycopg2,
-  PyYAML, Twisted, python-dateutil, six, and urllib3) remain governed by the exact Synapse base
-  image's notices; this repository does not download replacement copies of those packages.
-- [synapse-s3-storage-provider](https://github.com/TeleCrypt-io/fork-synapse-s3-storage-provider),
-  Apache License 2.0, pinned to the exact released version in `versions.env`.
-- [control-plane tier controller](https://github.com/TeleCrypt-io/control-plane), TeleCrypt BUSL-1.1
-  code, installed from the exact public release recorded in `versions.env`.
-- [boto3](https://pypi.org/project/boto3/1.43.78/), Apache-2.0, exact wheel recorded in
-  `s3-provider.lock`.
-- [botocore](https://pypi.org/project/botocore/1.43.78/), Apache-2.0, exact wheel recorded in
-  `s3-provider.lock`.
-- [humanize](https://pypi.org/project/humanize/4.16.0/), MIT, exact wheel recorded in
-  `s3-provider.lock`.
-- [jmespath](https://pypi.org/project/jmespath/1.1.0/), MIT, exact wheel recorded in
-  `s3-provider.lock`.
-- [s3transfer](https://pypi.org/project/s3transfer/0.19.2/), Apache-2.0, exact wheel recorded in
-  `s3-provider.lock`.
-- [tqdm](https://pypi.org/project/tqdm/4.70.0/), MPL-2.0 and MIT, exact wheel recorded in
-  `s3-provider.lock`.
+- Synapse, supplied by the official `ghcr.io/element-hq/synapse` image at the
+  version and digest in `versions.env`. Upstream identifies its license as
+  `AGPL-3.0-or-later OR LicenseRef-Element-Commercial`. All bundled dependencies
+  remain covered by that base image's license terms and notices.
+- TeleCrypt's `tc_controller`, supplied by the exact published
+  `telecrypt-tc-controller` wheel selected and SHA-256 pinned in `versions.env`,
+  from `TeleCrypt-io/control-plane`. Its BUSL-1.1 license and NOTICE are retained
+  in the installed wheel metadata.
 
-The exact package metadata and license expressions are recorded by the linked PyPI release pages.
-The published image must retain all notices and license obligations from these dependencies.
+No Synapse source overlay, S3 storage provider or additional dependency wheels
+are installed. Retain the upstream image's and wheel's notices when distributing
+this image. The repository's LICENSE does not replace third-party license terms.

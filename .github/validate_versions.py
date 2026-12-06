@@ -11,10 +11,9 @@ from pathlib import Path
 VERSION_KEYS = (
     "SYNAPSE_VERSION",
     "TELECRYPT_REVISION",
-    "S3_PROVIDER_VERSION",
     "POLICY_RELEASE",
 )
-ALL_KEYS = VERSION_KEYS
+ALL_KEYS = (*VERSION_KEYS, "SYNAPSE_BASE_DIGEST", "POLICY_WHEEL_SHA256")
 VERSION_RE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
 REVISION_RE = re.compile(r"[1-9][0-9]*\Z")
 
@@ -50,6 +49,10 @@ def load_versions(path: Path) -> dict[str, str]:
         pattern = REVISION_RE if key == "TELECRYPT_REVISION" else VERSION_RE
         if not pattern.fullmatch(value):
             fail(f"{key} must be an exact numeric release, got {value!r}")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", values["SYNAPSE_BASE_DIGEST"]):
+        fail("SYNAPSE_BASE_DIGEST must be an exact SHA-256 digest")
+    if not re.fullmatch(r"[0-9a-f]{64}", values["POLICY_WHEEL_SHA256"]):
+        fail("POLICY_WHEEL_SHA256 must be an exact SHA-256 hash")
     return values
 
 

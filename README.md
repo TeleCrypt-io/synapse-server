@@ -38,11 +38,12 @@ directly to Synapse. There is no entrypoint override or staging cleanup.
 
 Change the module selection in `homeserver.yaml` to `tc_controller.TcController`.
 Keep `cashier_internal_url` and the existing `CASHIER_SYNAPSE_TOKEN` environment
-file. Do not supply other services' credentials. Set
-`pending_deletion_journal_path` to an absolute, durable, writable local path;
-the module's default is `/staging/tc_pending_deletions.jsonl`. Its parent must
-be provisioned for `991:991`, retained across restarts/redeployments, and excluded
-from disposable staging cleanup. Provision `/staging/tmp` if retaining the
+file. Do not supply other services' credentials. Remove
+`pending_deletion_journal_path` from `modules[].config` in `homeserver.yaml`;
+controller deletion recovery now uses Synapse's persisted redaction events at
+startup and nightly, with no separate journal or cursor file. Missed post-deletion
+Cashier notifications recover through Janitor's full media-inventory reconciliation.
+Provision `/staging/tmp` if retaining the
 Quadlet's `TMPDIR=/staging/tmp`: the image no longer creates staging directories.
 Keep persistent `/media` and `media_storage_providers: []`. No fork or S3
 provider configuration is needed. Deployment selection and these Salt changes

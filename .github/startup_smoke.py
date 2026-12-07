@@ -30,7 +30,6 @@ with tempfile.TemporaryDirectory(dir=root / '.engineering') as directory:
                        'bind_addresses': ['127.0.0.1'], 'resources': [{'names': ['client']}]}],
         'modules': [{'module': 'tc_controller.TcController', 'config': {
             'cashier_internal_url': 'http://127.0.0.1:8090',
-            'pending_deletion_journal_path': '/data/tc_pending_deletions.jsonl',
         }}],
     }
     (path / 'homeserver.yaml').write_text(json.dumps(config))
